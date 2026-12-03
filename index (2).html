@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Life Tracker</title>
+<style>
+:root{--bg:#0a1128;--card:#111c3d;--line:#223362;--g:#4ea87f;--gold:#d4af37;--t:#e8ecf5;--m:#8b97b8;--r:#e07a7a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--t);font:16px/1.6 "Segoe UI",Tahoma,sans-serif;padding-bottom:76px}
+main,.login{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:1.3rem;margin:8px 0 14px;color:var(--gold)}h2{font-size:1.05rem;margin:18px 0 8px;color:var(--g)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
+.ok{border-color:var(--g)}.warn{border-color:var(--gold)}
+.card.ok,.card.warn{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.grid .card{margin:0}.grid b{display:block;font-size:1.3rem;color:var(--gold)}.grid small{color:var(--m)}
+button,.btn{background:var(--g);color:#06101f;border:0;border-radius:10px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer}
+button.sec{background:transparent;color:var(--t);border:1px solid var(--line)}button.del{background:var(--r)}button:disabled{opacity:.5}
+input[type=text],input[type=password],input[type=number],input[type=date],input[type=month],textarea,select{width:100%;background:#0c1633;color:var(--t);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;margin-top:6px}
+textarea{min-height:80px}input[type=range]{width:100%;accent-color:var(--gold)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}.chip input{display:none}
+.chip span{display:inline-block;padding:8px 14px;border:1px solid var(--line);border-radius:20px;cursor:pointer;background:#0c1633}
+.chip input:checked+span{background:var(--g);color:#06101f;border-color:var(--g);font-weight:600}
+.pr{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0}.pr>b{min-width:56px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#0d1733;border-top:1px solid var(--line);display:flex;justify-content:center;gap:4px;padding:6px;padding-bottom:max(6px,env(safe-area-inset-bottom))}
+nav button{flex:1;max-width:160px;background:transparent;color:var(--m);padding:8px 4px;font-size:.85rem}nav button.on{color:var(--gold);background:#16234a}
+details{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:8px 0;padding:10px 14px}summary{cursor:pointer;display:flex;justify-content:space-between;gap:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.row>*{flex:1}
+#toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:var(--g);color:#06101f;padding:10px 18px;border-radius:10px;display:none;z-index:9;max-width:92%}
+#toast.show{display:block}#toast.bad{background:var(--r)}
+svg{width:100%;height:auto;direction:ltr}svg text{fill:var(--m);font-size:9px}
+.bar{display:flex;justify-content:space-between;align-items:center}.err{color:var(--r)}.mut{color:var(--m)}
+</style>
+</head>
+<body>
+<div id="toast"></div>
+<div id="app"></div>
+<script>
+let API = localStorage.getItem('mlt_api') || 'PASTE_WEB_APP_URL_HERE'; // رابط Apps Script (ينتهي بـ /exec) — بيتطلب مرة واحدة في شاشة الدخول
+const $ = s => document.querySelector(s);
+const PR = [['fajr','الفجر'],['dhuhr','الظهر'],['asr','العصر'],['maghrib','المغرب'],['isha','العشاء']];
+const SP = [['swim','سباحة'],['gym','جيم'],['rest','بريك / راحة'],['none','معملتش رياضة']];
+const ST = [['college','منهج الكلية'],['cyber','Cyber Security'],['acm','ACM / Problem Solving'],['other','حاجة تانية']];
+let pw = localStorage.getItem('mlt_pw') || '', days = {}, view = 'home', per = 'd';
+
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const today = () => iso(new Date());
+const at = s => new Date(s + 'T12:00:00');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = (s, o) => at(s).toLocaleDateString('ar-EG', o || {weekday:'long', day:'numeric', month:'long', year:'numeric'});
+const prayN = d => PR.filter(([k]) => ['on','late'].includes(d.prayers?.[k])).length;
+const studyDay = d => ST.some(([k]) => d.study?.[k] != null);
+const probs = d => d.solving?.solved ? (d.solving.problems || '').split('\n').filter(x => x.trim()).length : 0;
+const lbl = (arr, k) => (arr.find(x => x[0] === k) || [])[1] || '—';
+
+function toast(m, bad) { const t = $('#toast'); t.textContent = m; t.className = 'show' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', 4000); }
+
+async function api(action, data) {
+  let r, j;
+  try { r = await fetch(API, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, password: pw, ...data})}); }
+  catch (e) { throw new Error('تعذر الاتصال بالخادم. تأكد من الإنترنت، ومن إن رابط Apps Script بينتهي بـ /exec، وإن الـ Deploy على Who has access = Anyone.'); }
+  try { j = await r.json(); } catch (e) { throw new Error('رد غير صالح من الخادم. راجع رابط الـ API.'); }
+  if (!j.ok) { const er = new Error(j.error || 'حصل خطأ'); er.auth = j.auth === false; throw er; }
+  return j;
+}
+async function load() { const j = await api('list'); days = {}; j.days.forEach(d => days[d.date] = d); }
+
+function loginUI(msg) {
+  $('#app').innerHTML = `<div class="login"><h1>My Life Tracker</h1><div class="card">${API.startsWith('PASTE') ? '<label>رابط Apps Script (مرة واحدة بس)<input type="text" id="api" placeholder="https://script.google.com/macros/s/.../exec"></label>' : ''}<label>كلمة المرور<input type="text" id="pw" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" style="-webkit-text-security:disc"></label><label class="mut"><input type="checkbox" onchange="$('#pw').style.webkitTextSecurity=this.checked?'none':'disc'"> إظهار الحروف</label>
+  <p class="err">${esc(msg || '')}</p><button id="go" style="width:100%">دخول</button></div></div>`;
+  const go = async () => {
+    pw = $('#pw').value.trim(); if ($('#api')) API = $('#api').value.trim(); $('#go').disabled = true;
+    try { await load(); localStorage.setItem('mlt_pw', pw); localStorage.setItem('mlt_api', API); shell(); }
+    catch (e) { pw = ''; loginUI(e.message); }
+  };
+  $('#go').onclick = go; $('#pw').onkeydown = e => e.key === 'Enter' && go();
+}
+function shell() {
+  $('#app').innerHTML = `<main id="main"></main><nav>${[['home','🏠 الرئيسية'],['day','✍️ My Day'],['stats','📊 الإحصائيات'],['hist','🗂 السجل']].map(([k,l]) => `<button data-v="${k}">${l}</button>`).join('')}<button data-v="out">🚪</button></nav>`;
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => b.dataset.v === 'out' ? (localStorage.removeItem('mlt_pw'), pw = '', loginUI()) : go(b.dataset.v));
+  go('home');
+}
+function go(v, date) {
+  view = v; document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  ({home, day: () => dayForm(date || today()), stats, hist})[v]();
+  scrollTo(0, 0);
+}
+
+/* ---------- Charts ---------- */
+function bars(vals, labs, color, max) {
+  const n = vals.length, w = 300 / n, m = max || Math.max(1, ...vals);
+  return `<svg viewBox="0 0 300 100">${vals.map((v, i) => `<rect x="${i*w + w*.15}" y="${80 - v/m*70}" width="${w*.7}" height="${Math.max(v/m*70, v ? 1 : 0)}" rx="2" fill="${color}"><title>${labs[i]}: ${v}</title></rect>`).join('')}<text x="2" y="96">${labs[0]}</text><text x="298" y="96" text-anchor="end">${labs[n-1]}</text></svg>`;
+}
+
+/* ---------- Home ---------- */
+function home() {
+  const t = today(), d = days[t];
+  const last7 = [...Array(7)].map((_, i) => { const x = new Date(); x.setDate(x.getDate() - 6 + i); return iso(x); });
+  $('#main').innerHTML = `<h1>${fmt(t)}</h1>` +
+    (d ? `<div class="card ok"><span>✅ سجلت يومك النهارده</span><button onclick="go('day')">تعديل</button></div>`
+       : `<div class="card warn"><span>📝 لسه ماسجلتش يومك</span><button onclick="go('day')">سجّل دلوقتي</button></div>`) +
+    (d ? `<div class="grid">
+      <div class="card"><small>الصلاة</small><b>${prayN(d)}/5</b></div>
+      <div class="card"><small>الورد</small><b>${d.wird?.quran ? (d.wird.pages ?? 0) + ' صفحة' : d.wird?.tasbeeh ? (d.wird.count ?? 0) + ' تسبيحة' : '—'}</b></div>
+      <div class="card"><small>المذاكرة</small><b style="font-size:1rem">${studyDay(d) ? ST.filter(([k]) => d.study[k] != null).map(x => x[1]).join('، ') : 'مذاكرتش'}</b></div>
+      <div class="card"><small>الرياضة</small><b style="font-size:1rem">${lbl(SP, d.sport)}</b></div>
+      <div class="card"><small>التقييم</small><b>${d.rating ?? '—'}/10</b></div></div>` : '') +
+    `<h2>تقييم آخر 7 أيام</h2><div class="card">${bars(last7.map(x => days[x]?.rating || 0), last7.map(x => x.slice(5)), 'var(--gold)', 10)}</div>
+     <p class="mut">إجمالي الأيام المسجلة: ${Object.keys(days).length}</p>`;
+}
+
+/* ---------- My Day ---------- */
+const chip = (type, name, val, text, on, tg) => `<label class="chip"><input type="${type}" name="${name}" value="${val}" ${on ? 'checked' : ''} ${tg ? `data-tg="${tg}"` : ''}><span>${text}</span></label>`;
+function dayForm(date) {
+  const d = days[date] || {}, w = d.wird || {}, sv = d.solving || {};
+  $('#main').innerHTML = `<h1>تسجيل اليوم</h1><form id="f" class="card" onsubmit="return false">
+  <label>التاريخ<input type="date" id="date" value="${date}" max="${today()}"></label>
+  ${days[date] ? '<p class="mut">اليوم ده مسجل بالفعل — الحفظ هيعدّل السجل الموجود.</p>' : ''}
+  <h2>الصلاة</h2>${PR.map(([k, n]) => `<div class="pr"><b>${n}</b>${chip('checkbox', 'p_' + k, 'on', 'صليت', d.prayers?.[k] === 'on')}</div>`).join('')}
+  <h2>الورد اليومي</h2><div class="chips">${chip('checkbox', 'quran', 1, 'قرآن', w.quran, 'qb').replace('<input', '<input id="quran"')}${chip('checkbox', 'tasbeeh', 1, 'تسبيح وذكر', w.tasbeeh, 'tb').replace('<input', '<input id="tasbeeh"')}</div>
+  <div id="qb" hidden><input type="number" id="pages" min="0" step="1" placeholder="عدد الصفحات" value="${w.pages ?? ''}"></div>
+  <div id="tb" hidden><input type="number" id="count" min="0" step="1" placeholder="عدد التسبيحات" value="${w.count ?? ''}"></div>
+  <h2>الفلوس (جنيه)</h2><input type="number" id="money" min="0" step="any" placeholder="المبلغ معايا حاليًا" value="${d.money ?? ''}">
+  <h2>الرياضة</h2><div class="chips">${SP.map(([k, t]) => chip('radio', 'sport', k, t, d.sport === k)).join('')}</div>
+  <h2>المذاكرة والتعلم</h2><div class="chips">${ST.map(([k, t]) => chip('checkbox', 'st', k, t, d.study?.[k] != null, 'sb_' + k).replace('<input', `<input id="st_${k}"`)).join('')}${chip('checkbox', 'st', 'none', 'مذاكرتش النهارده', d.date && !studyDay(d)).replace('<input', '<input id="st_none"')}</div>
+  ${ST.map(([k, t]) => `<div id="sb_${k}" hidden><textarea id="tx_${k}" placeholder="ذاكرت/اتعلمت إيه في ${t}؟">${esc(d.study?.[k] || '')}</textarea></div>`).join('')}
+  <h2>Problem Solving</h2><div class="chips">${chip('radio', 'solved', 1, 'آه', sv.solved, 'sl')}${chip('radio', 'solved', 0, 'لا، ما حليتش', d.date && !sv.solved)}</div>
+  <div id="sl" hidden><textarea id="probs" placeholder="اسم كل مسألة في سطر">${esc(sv.problems || '')}</textarea></div>
+  <h2>عملت العادة السرية النهارده؟</h2><div class="chips">${chip('radio', 'bad', 1, 'آه', d.bad === 1)}${chip('radio', 'bad', 0, 'لا', d.bad === 0)}</div>
+  <h2>تقييم اليوم: <span id="rv" style="color:var(--gold)">${d.rating ?? 5}</span>/10</h2><input type="range" id="rating" min="1" max="10" value="${d.rating ?? 5}">
+  <textarea id="note" placeholder="ملاحظة اختيارية عن اليوم">${esc(d.note || '')}</textarea>
+  <div class="row"><button id="save">💾 حفظ</button></div></form>`;
+  sync();
+  const f = $('#f');
+  f.onchange = e => {
+    const t = e.target;
+    if (t.id === 'date') return go('day', t.value || today());
+    if (t.id === 'st_none' && t.checked) ST.forEach(([k]) => $('#st_' + k).checked = false);
+    else if (t.id?.startsWith('st_') && t.checked) $('#st_none').checked = false;
+    sync();
+  };
+  $('#rating').oninput = e => $('#rv').textContent = e.target.value;
+  $('#save').onclick = save;
+}
+function sync() { document.querySelectorAll('[data-tg]').forEach(i => { const el = document.getElementById(i.dataset.tg); if (el) el.hidden = !(i.type === 'radio' ? i.checked : i.checked); }); }
+// ملاحظة: زر "لا" في المسائل لا يحمل data-tg، لذلك عند اختياره يتم إخفاء الحقل عبر sync() لأن "آه" يصبح غير محدد.
+
+function collect() {
+  const f = $('#f'), g = n => f.querySelector(`[name="${n}"]:checked`)?.value;
+  const num = v => v === '' ? null : Number(v);
+  const prayers = {}; PR.forEach(([k]) => prayers[k] = g('p_' + k) || '');
+  const study = {}; ST.forEach(([k]) => { if ($('#st_' + k).checked) study[k] = $('#tx_' + k).value.trim(); });
+  const solved = g('solved') === '1';
+  return {
+    date: $('#date').value, prayers,
+    wird: {quran: $('#quran').checked, pages: $('#quran').checked ? num($('#pages').value) : null, tasbeeh: $('#tasbeeh').checked, count: $('#tasbeeh').checked ? num($('#count').value) : null},
+    money: num($('#money').value), sport: g('sport') || '', study,
+    solving: {solved, problems: solved ? $('#probs').value.trim() : ''},
+    bad: g('bad') == null ? null : Number(g('bad')),
+    rating: Number($('#rating').value), note: $('#note').value.trim()
+  };
+}
+async function save() {
+  const d = collect();
+  if (!d.date) return toast('اختار التاريخ', 1);
+  if (d.money != null && !(d.money >= 0)) return toast('المبلغ غير صالح', 1);
+  for (const v of [d.wird.pages, d.wird.count]) if (v != null && !(Number.isInteger(v) && v >= 0)) return toast('الأعداد لازم تكون أرقام صحيحة موجبة', 1);
+  const b = $('#save'); b.disabled = true; b.textContent = 'جاري الحفظ…';
+  try { const j = await api('save', {day: d}); days[d.date] = j.day; toast('✅ تم الحفظ'); go('home'); }
+  catch (e) { b.disabled = false; b.textContent = '💾 حفظ'; toast('❌ لم يتم الحفظ: ' + e.message, 1); }
+}
+
+/* ---------- History ---------- */
+function detail(d) {
+  const w = d.wird || {}, sv = d.solving || {};
+  return `<p>🕌 ${PR.map(([k, n]) => `${n} ${d.prayers?.[k] === 'on' ? '✅' : '❌'}`).join(' | ')}</p>
+  <p>📖 ورد: ${w.quran ? 'قرآن ' + (w.pages ?? 0) + ' صفحة' : ''} ${w.tasbeeh ? 'تسبيح ' + (w.count ?? 0) : ''}${!w.quran && !w.tasbeeh ? '—' : ''}</p>
+  <p>💰 ${d.money ?? '—'} ج | 🏋️ ${lbl(SP, d.sport)} | ${d.bad === 1 ? 'العادة السرية: آه' : d.bad === 0 ? 'العادة السرية: لا' : ''}</p>
+  <p>📚 ${studyDay(d) ? ST.filter(([k]) => d.study[k] != null).map(([k, t]) => `<br><b>${t}:</b> ${esc(d.study[k])}`).join('') : 'مذاكرتش'}</p>
+  <p>🧩 ${sv.solved ? '<br>' + esc(sv.problems).replace(/\n/g, '<br>') : 'ما حليتش'}</p>
+  <p>⭐ ${d.rating ?? '—'}/10 ${d.note ? '— ' + esc(d.note) : ''}</p>
+  <div class="row"><button class="sec" onclick="go('day','${d.date}')">تعديل</button><button class="del" onclick="delDay('${d.date}')">حذف</button></div>`;
+}
+function hist() {
+  $('#main').innerHTML = `<h1>السجل التاريخي</h1><div class="row"><input type="date" id="hd"><input type="month" id="hm"><input type="text" id="hq" placeholder="بحث في النصوص"></div><div id="hl"></div>`;
+  const draw = () => {
+    const D = $('#hd').value, M = $('#hm').value, Q = $('#hq').value.trim().toLowerCase();
+    const L = Object.values(days).filter(d => (!D || d.date === D) && (!M || d.date.startsWith(M)) && (!Q || JSON.stringify(d).toLowerCase().includes(Q))).sort((a, b) => b.date.localeCompare(a.date));
+    $('#hl').innerHTML = L.length ? L.map(d => `<details><summary><b>${fmt(d.date, {weekday:'short', day:'numeric', month:'long', year:'numeric'})}</b><span>⭐${d.rating ?? '—'} · 🕌${prayN(d)}/5</span></summary>${detail(d)}</details>`).join('') : '<p class="mut">مفيش أيام مطابقة. سجّل يومك من My Day.</p>';
+  };
+  ['hd', 'hm', 'hq'].forEach(i => $('#' + i).oninput = draw); draw();
+}
+async function delDay(date) {
+  if (!confirm('تحذف تسجيل يوم ' + date + '؟ مش هتقدر ترجعه.')) return;
+  try { await api('delete', {date}); delete days[date]; toast('تم الحذف'); hist(); } catch (e) { toast('❌ لم يتم الحذف: ' + e.message, 1); }
+}
+
+/* ---------- Stats ---------- */
+function stats() {
+  const N = {d: 14, w: 8, m: 12}[per];
+  const key = (s, p) => { const x = at(s); if (p === 'd') return s; if (p === 'm') return s.slice(0, 7); x.setDate(x.getDate() - (x.getDay() + 1) % 7); return iso(x); }; // الأسبوع يبدأ السبت
+  const keys = [];
+  for (let i = N - 1; i >= 0; i--) { const x = new Date(); x.setHours(12); if (per === 'd') x.setDate(x.getDate() - i); else if (per === 'w') x.setDate(x.getDate() - 7 * i); else { x.setDate(1); x.setMonth(x.getMonth() - i); } keys.push(key(iso(x), per)); }
+  const B = Object.fromEntries(keys.map(k => [k, {n: 0, rate: 0, rn: 0, pray: 0, study: 0, sport: 0, probs: 0, quran: 0}]));
+  Object.values(days).forEach(d => {
+    const b = B[key(d.date, per)]; if (!b) return;
+    b.n++; if (d.rating) { b.rate += d.rating; b.rn++; }
+    if (prayN(d) === 5) b.pray++; if (studyDay(d)) b.study++; if (['swim', 'gym'].includes(d.sport)) b.sport++;
+    b.probs += probs(d); b.quran += d.wird?.quran ? (d.wird.pages || 0) : 0;
+  });
+  const V = keys.map(k => B[k]), sum = f => V.reduce((a, b) => a + f(b), 0);
+  const rn = sum(b => b.rn), labs = keys.map(k => k.slice(per === 'm' ? 2 : 5));
+  const C = [['متوسط التقييم', V.map(b => b.rn ? +(b.rate / b.rn).toFixed(1) : 0), 'var(--gold)', 10], ['أيام الالتزام بالصلاة', V.map(b => b.pray), 'var(--g)'], ['أيام المذاكرة', V.map(b => b.study), '#5b8def'], ['المسائل المحلولة', V.map(b => b.probs), '#c58af9'], ['صفحات القرآن', V.map(b => b.quran), 'var(--g)']];
+  $('#main').innerHTML = `<h1>الإحصائيات</h1><div class="chips">${[['d', 'يومي (14 يوم)'], ['w', 'أسبوعي (8)'], ['m', 'شهري (12)']].map(([k, t]) => `<label class="chip"><input type="radio" name="per" ${per === k ? 'checked' : ''} onchange="per='${k}';stats()"><span>${t}</span></label>`).join('')}</div>
+  <div class="grid" style="margin-top:12px">
+   <div class="card"><small>أيام مسجلة</small><b>${sum(b => b.n)}</b></div><div class="card"><small>أيام المذاكرة</small><b>${sum(b => b.study)}</b></div>
+   <div class="card"><small>أيام الرياضة</small><b>${sum(b => b.sport)}</b></div><div class="card"><small>مسائل محلولة</small><b>${sum(b => b.probs)}</b></div>
+   <div class="card"><small>صفحات القرآن</small><b>${sum(b => b.quran)}</b></div><div class="card"><small>أيام الالتزام بالصلاة</small><b>${sum(b => b.pray)}</b></div>
+   <div class="card"><small>متوسط التقييم</small><b>${rn ? (sum(b => b.rate) / rn).toFixed(1) : '—'}</b></div></div>
+  ${C.map(([t, v, c, m]) => `<h2>${t}</h2><div class="card">${bars(v, labs, c, m)}</div>`).join('')}`;
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  if (!pw || API.startsWith('PASTE')) return loginUI();
+  try { await load(); shell(); } catch (e) { e.auth ? loginUI(e.message) : ($('#app').innerHTML = `<div class="login"><div class="card"><p class="err">${esc(e.message)}</p><button onclick="location.reload()">إعادة المحاولة</button></div></div>`); }
+});
+</script>
+</body>
+</html>
